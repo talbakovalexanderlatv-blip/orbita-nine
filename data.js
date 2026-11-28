@@ -3,7 +3,8 @@ const GAME_CONFIG = {
   maxOfflineSeconds: 8 * 3600, // 8 часов максимум
   oxygenPerColonist: 0.4,      // Потребление кислорода 1 колонистом в секунду
   lowEnergyPenalty: 0.3,       // При нехватке энергии производство работает на 30% (-70%)
-  oxygenDeathTime: 30,         // Секунд до гибели колониста при 0 кислорода
+  oxygenDeathTime: 30,         // Базовые секунд до гибели колониста при 0 кислорода
+  cryoOxygenDeathTime: 60,     // Секунд до гибели при изученной «Крио-капсулы»
   manualMineAmount: 2,         // Металла за клик ручной добычи
   eventMinInterval: 45,        // Минимум секунд между событиями
   eventMaxInterval: 70,        // Максимум секунд между событиями
@@ -192,6 +193,91 @@ const EVENTS = [
     duration: 20,
     modifiers: {
       allProductionMult: 1.25
+    }
+  }
+];
+
+const TECHS = [
+  {
+    id: 'reinforced_photocells',
+    name: 'Усиленные фотоэлементы',
+    icon: '🔋',
+    description: 'Солнечные батареи вырабатывают на +50% больше Энергии навсегда.',
+    effectText: '+50% к выработке ⚡ у Солнечных батарей',
+    cost: {
+      crystals: 15,
+      metal: 50
+    },
+    effects: {
+      buildingProduction: {
+        solar_panel: {
+          energy: 1.5
+        }
+      }
+    }
+  },
+  {
+    id: 'closed_air_loop',
+    name: 'Замкнутый цикл воздуха',
+    icon: '🌬️',
+    description: 'Колонисты потребляют на 30% меньше Кислорода.',
+    effectText: '-30% к потреблению 🫧 колонистами',
+    cost: {
+      crystals: 20,
+      metal: 80
+    },
+    effects: {
+      oxygenConsumptionMult: 0.7
+    }
+  },
+  {
+    id: 'plasma_drills',
+    name: 'Плазменные буры',
+    icon: '🔥',
+    description: 'Буровые установки добывают на +50% больше Металла.',
+    effectText: '+50% к добыче 🔩 у Буровых установок',
+    cost: {
+      crystals: 30,
+      metal: 120
+    },
+    effects: {
+      buildingProduction: {
+        drill_rig: {
+          metal: 1.5
+        }
+      }
+    }
+  },
+  {
+    id: 'cryo_capsules',
+    name: 'Крио-капсулы',
+    icon: '❄️',
+    description: 'При нулевом Кислороде таймер до гибели колониста увеличивается с 30 до 60 секунд.',
+    effectText: 'Таймер гибели при 0 🫧: 30с → 60с',
+    cost: {
+      crystals: 40,
+      metal: 150
+    },
+    effects: {
+      oxygenDeathTimeOverride: 60
+    }
+  },
+  {
+    id: 'quantum_synthesis',
+    name: 'Квантовый синтез',
+    icon: '⚛️',
+    description: 'Синтезаторы кристаллов производят в 2 раза больше Кристаллов.',
+    effectText: 'x2 к производству 💎 у Синтезаторов',
+    cost: {
+      crystals: 60,
+      metal: 250
+    },
+    effects: {
+      buildingProduction: {
+        crystal_synth: {
+          crystals: 2.0
+        }
+      }
     }
   }
 ];
