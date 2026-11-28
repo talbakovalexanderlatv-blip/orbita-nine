@@ -1,4 +1,4 @@
-const SAVE_KEY = 'orbita9_save_v1';
+const SAVE_KEY = 'orbita9_save_v2';
 
 let gameState = {
   resources: {},
@@ -8,8 +8,33 @@ let gameState = {
   },
   buildings: {},
   oxygenZeroSeconds: 0,
+  activeEvent: null,        // { id, remaining }
+  nextEventCountdown: 50,   // Таймер до следующего случайного события
+  logs: [],                 // [{ time, text, type }]
   lastSaveTime: Date.now()
 };
+
+function getRandomEventInterval() {
+  const min = GAME_CONFIG.eventMinInterval;
+  const max = GAME_CONFIG.eventMaxInterval;
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function getCurrentTimeStr() {
+  const now = new Date();
+  return now.toTimeString().slice(0, 8);
+}
+
+function addLog(text, type = 'info') {
+  gameState.logs.unshift({
+    time: getCurrentTimeStr(),
+    text,
+    type
+  });
+  if (gameState.logs.length > GAME_CONFIG.maxLogEntries) {
+    gameState.logs.length = GAME_CONFIG.maxLogEntries;
+  }
+}
 
 // Инициализация нового состояния
 function createDefaultState() {
@@ -39,6 +64,15 @@ function createDefaultState() {
     },
     buildings,
     oxygenZeroSeconds: 0,
+    activeEvent: null,
+    nextEventCountdown: getRandomEventInterval(),
+    logs: [
+      {
+        time: getCurrentTimeStr(),
+        text: 'Системы станции «Орбита-9» запущены.',
+        type: 'info'
+      }
+    ],
     lastSaveTime: Date.now()
   };
 }
@@ -77,13 +111,43 @@ function canAfford(cost) {
   return true;
 }
 
-// Расчёт чистых скоростей в секунду и проверка энергобаланса
+// Получение определения активного события
+function getActiveEventDef() {
+  if (!gameState.activeEvent) return null;
+  return EVENTS.find(e => e.id === gameState.activeEvent.id) || null;
+}
+
+// Расчёт чистых скоростей в секунду с учётом энергобаланса и событий
 function calculateRates() {
   const rates = {
     energy: 0,
     metal: 0,
     oxygen: 0,
     crystals: 0
+  };
+
+  const eventDef = getActiveEventDef();
+  const mods = eventDef ? eventDef.modifiers : {};
+
+  // Вспомогательные функции множителей события
+  const getProdMult = (resKey) => {
+    let mult = mods.allProductionMult || 1.0;
+    if (mods.production && mods.production[resKey] !== undefined) {
+      mult *= mods.production[resKey];
+    }
+    return mult;
+  };
+
+  const getConsMult = (buildingId, resKey) => {
+    let mult = 1.0;
+    if (
+      mods.buildingConsumption &&
+      mods.buildingConsumption[buildingId] &&
+      mods.buildingConsumption[buildingId][resKey] !== undefined
+    ) {
+      mult *= mods.buildingConsumption[buildingId][resKey];
+    }
+    return mult;
   };
 
   let energyProduction = 0;
@@ -96,10 +160,10 @@ function calculateRates() {
 
     if (activeUnits > 0) {
       if (b.production.energy) {
-        energyProduction += b.production.energy * activeUnits;
+        energyProduction += b.production.energy * activeUnits * getProdMult('energy');
       }
       if (b.consumption.energy) {
-        energyConsumption += b.consumption.energy * activeUnits;
+        energyConsumption += b.consumption.energy * activeUnits * getConsMult(b.id, 'energy');
       }
     }
   });
@@ -111,36 +175,36 @@ function calculateRates() {
 
   rates.energy = netEnergy;
 
-  // 2. Считаем производство и расход остальных ресурсов с учётом КПД энергосети
+  // 2. Считаем производство и расход остальных ресурсов с учётом КПД энергосети и событий
   BUILDINGS_DB.forEach(b => {
     const bState = gameState.buildings[b.id];
     const activeUnits = b.requiresWorkers ? bState.workers : bState.level;
 
     if (activeUnits <= 0) return;
 
-    // Проверяем, хватает ли сырья (например, металла для синтезатора кристаллов)
     let inputFactor = efficiency;
     for (const consKey in b.consumption) {
       if (consKey === 'energy') continue;
-      const needed = b.consumption[consKey] * activeUnits * efficiency;
+      const needed = b.consumption[consKey] * activeUnits * efficiency * getConsMult(b.id, consKey);
       if ((gameState.resources[consKey] || 0) < needed) {
-        inputFactor = 0; // Остановка синтеза, если нет сырья
+        inputFactor = 0;
       }
     }
 
     for (const prodKey in b.production) {
       if (prodKey === 'energy') continue;
-      rates[prodKey] += b.production[prodKey] * activeUnits * inputFactor;
+      rates[prodKey] += b.production[prodKey] * activeUnits * inputFactor * getProdMult(prodKey);
     }
 
     for (const consKey in b.consumption) {
       if (consKey === 'energy') continue;
-      rates[consKey] -= b.consumption[consKey] * activeUnits * inputFactor;
+      rates[consKey] -= b.consumption[consKey] * activeUnits * inputFactor * getConsMult(b.id, consKey);
     }
   });
 
-  // 3. Потребление кислорода колонистами
-  rates.oxygen -= gameState.population.total * GAME_CONFIG.oxygenPerColonist;
+  // 3. Потребление кислорода колонистами (с учётом утечки при микрометеоритах)
+  const oxyMult = mods.oxygenConsumptionMult || 1.0;
+  rates.oxygen -= gameState.population.total * GAME_CONFIG.oxygenPerColonist * oxyMult;
 
   return {
     rates,
@@ -148,8 +212,37 @@ function calculateRates() {
   };
 }
 
+// Управление событиями в тике
+function updateEvents(deltaSeconds, logEvents = true) {
+  if (gameState.activeEvent) {
+    gameState.activeEvent.remaining -= deltaSeconds;
+    if (gameState.activeEvent.remaining <= 0) {
+      const finishedDef = getActiveEventDef();
+      gameState.activeEvent = null;
+      gameState.nextEventCountdown = getRandomEventInterval();
+      if (logEvents && finishedDef) {
+        addLog(`Событие «${finishedDef.name}» завершилось.`, 'info');
+      }
+    }
+  } else {
+    gameState.nextEventCountdown -= deltaSeconds;
+    if (gameState.nextEventCountdown <= 0) {
+      const randomEvent = EVENTS[Math.floor(Math.random() * EVENTS.length)];
+      gameState.activeEvent = {
+        id: randomEvent.id,
+        remaining: randomEvent.duration
+      };
+      if (logEvents) {
+        addLog(`Событие: «${randomEvent.name}» (${randomEvent.duration}с).`, randomEvent.type);
+      }
+    }
+  }
+}
+
 // Один игровой тик (1 секунда)
-function processTick(deltaSeconds = 1) {
+function processTick(deltaSeconds = 1, isOffline = false) {
+  updateEvents(deltaSeconds, !isOffline);
+
   const { rates, isLowEnergy } = calculateRates();
 
   for (const resKey in rates) {
@@ -163,7 +256,7 @@ function processTick(deltaSeconds = 1) {
   if (gameState.resources.oxygen <= 0 && gameState.population.total > 0) {
     gameState.oxygenZeroSeconds += deltaSeconds;
     if (gameState.oxygenZeroSeconds >= GAME_CONFIG.oxygenDeathTime) {
-      killOneColonist();
+      killOneColonist(!isOffline);
       gameState.oxygenZeroSeconds = 0;
     }
   } else {
@@ -173,11 +266,14 @@ function processTick(deltaSeconds = 1) {
   return { rates, isLowEnergy };
 }
 
-function killOneColonist() {
+function killOneColonist(logDeath = true) {
   if (gameState.population.total <= 0) return;
   gameState.population.total -= 1;
 
-  // Если свободных рабочих нет, снимаем одного со случайного здания
+  if (logDeath) {
+    addLog('ЧП: Колонист погиб от нехватки кислорода!', 'bad');
+  }
+
   if (getAssignedWorkersCount() > gameState.population.total) {
     for (const b of BUILDINGS_DB) {
       if (gameState.buildings[b.id].workers > 0) {
@@ -206,7 +302,8 @@ function buyBuilding(buildingId) {
     gameState.resources[resKey] -= cost[resKey];
   }
 
-  gameState.buildings[buildingId].level += 1;
+  const bState = gameState.buildings[buildingId];
+  bState.level += 1;
 
   // Бонус жилого модуля
   if (bDef.popCapacityBonus) {
@@ -219,6 +316,18 @@ function buyBuilding(buildingId) {
     );
   }
 
+  let logMsg = `Построено: ${bDef.name} (Ур. ${bState.level})`;
+
+  // Автоназначение 1 рабочего, если зданию нужны рабочие и есть свободные люди
+  if (bDef.requiresWorkers) {
+    const maxWorkersForBuilding = bState.level * bDef.workersPerLevel;
+    if (getFreeWorkersCount() > 0 && bState.workers < maxWorkersForBuilding) {
+      bState.workers += 1;
+      logMsg += ' +1 рабочий';
+    }
+  }
+
+  addLog(logMsg, 'good');
   renderUI();
   saveGame();
 }
@@ -233,10 +342,12 @@ function adjustWorkers(buildingId, delta) {
   if (delta > 0) {
     if (getFreeWorkersCount() > 0 && bState.workers < maxWorkersForBuilding) {
       bState.workers += 1;
+      addLog(`Назначен рабочий: ${bDef.name} (${bState.workers}/${maxWorkersForBuilding})`, 'info');
     }
   } else if (delta < 0) {
     if (bState.workers > 0) {
       bState.workers -= 1;
+      addLog(`Снят рабочий: ${bDef.name} (${bState.workers}/${maxWorkersForBuilding})`, 'info');
     }
   }
 
@@ -270,10 +381,10 @@ function loadGame() {
       ...parsed,
       resources: { ...defaultState.resources, ...(parsed.resources || {}) },
       population: { ...defaultState.population, ...(parsed.population || {}) },
-      buildings: { ...defaultState.buildings, ...(parsed.buildings || {}) }
+      buildings: { ...defaultState.buildings, ...(parsed.buildings || {}) },
+      logs: Array.isArray(parsed.logs) ? parsed.logs.slice(0, GAME_CONFIG.maxLogEntries) : defaultState.logs
     };
 
-    // Гарантируем, что занятые рабочие не превышают население
     while (getAssignedWorkersCount() > gameState.population.total) {
       for (const b of BUILDINGS_DB) {
         if (gameState.buildings[b.id].workers > 0) {
@@ -294,17 +405,17 @@ function handleOfflineProgress() {
   const now = Date.now();
   const elapsedSeconds = Math.floor((now - (gameState.lastSaveTime || now)) / 1000);
 
-  if (elapsedSeconds < 10) return; // Игнорируем перезагрузки быстрее 10 сек
+  if (elapsedSeconds < 10) return;
 
   const cappedSeconds = Math.min(elapsedSeconds, GAME_CONFIG.maxOfflineSeconds);
   const beforeResources = { ...gameState.resources };
   const beforePop = gameState.population.total;
 
-  // Симулируем пошагово (шагами по 1 сек для точности тревоги и нехватки сырья)
   for (let i = 0; i < cappedSeconds; i++) {
-    processTick(1);
+    processTick(1, true);
   }
 
+  addLog(`Автономный отчёт: прошло ${formatDuration(cappedSeconds)}.`, 'info');
   showOfflineModal(cappedSeconds, beforeResources, gameState.resources, beforePop - gameState.population.total);
 }
 
@@ -355,7 +466,6 @@ function showOfflineModal(seconds, beforeRes, afterRes, popLost) {
 
 // Отрисовка интерфейса
 function initUI() {
-  // Инициализация сетки ресурсов
   const resGrid = document.getElementById('resources-grid');
   resGrid.innerHTML = '';
 
@@ -376,7 +486,6 @@ function initUI() {
     resGrid.appendChild(div);
   }
 
-  // Инициализация карточек зданий
   const buildingsList = document.getElementById('buildings-list');
   buildingsList.innerHTML = '';
 
@@ -385,7 +494,6 @@ function initUI() {
     card.className = 'building-card';
     card.id = `card-${b.id}`;
 
-    // Формируем описание эффектов
     let statsHtml = '';
     for (const pKey in b.production) {
       const m = RESOURCES_META[pKey];
@@ -433,7 +541,6 @@ function initUI() {
     buildingsList.appendChild(card);
   });
 
-  // Обработчики статичных кнопок
   document.getElementById('btn-manual-mine').addEventListener('click', manualMine);
   document.getElementById('btn-close-modal').addEventListener('click', () => {
     document.getElementById('offline-modal').classList.add('hidden');
@@ -445,6 +552,37 @@ function initUI() {
       saveGame();
       renderUI();
     }
+  });
+}
+
+function renderEventBanner() {
+  const banner = document.getElementById('active-event-banner');
+  const eventDef = getActiveEventDef();
+
+  if (!eventDef || !gameState.activeEvent) {
+    banner.classList.add('hidden');
+    return;
+  }
+
+  banner.classList.remove('hidden', 'event-good', 'event-bad');
+  banner.classList.add(eventDef.type === 'good' ? 'event-good' : 'event-bad');
+
+  const icon = eventDef.type === 'good' ? '✨' : '⚠️';
+  document.getElementById('event-title').textContent = `${icon} ${eventDef.name}`;
+  document.getElementById('event-timer').textContent = `${Math.ceil(gameState.activeEvent.remaining)}с`;
+  document.getElementById('event-desc').textContent = eventDef.description;
+}
+
+function renderLogs() {
+  const logList = document.getElementById('log-list');
+  if (!logList) return;
+
+  logList.innerHTML = '';
+  gameState.logs.forEach(entry => {
+    const li = document.createElement('li');
+    li.className = `log-item log-${entry.type || 'info'}`;
+    li.innerHTML = `<span class="log-time">[${entry.time}]</span> <span class="log-text">${entry.text}</span>`;
+    logList.appendChild(li);
   });
 }
 
@@ -492,12 +630,14 @@ function renderUI(tickInfo = null) {
     document.getElementById('oxygen-timer').textContent = remaining;
   }
 
+  // Активное космическое событие
+  renderEventBanner();
+
   // Обновление карточек зданий
   BUILDINGS_DB.forEach(b => {
     const bState = gameState.buildings[b.id];
     document.getElementById(`b-lvl-${b.id}`).textContent = `Ур. ${bState.level}`;
 
-    // Цена постройки
     const cost = getBuildingCost(b);
     const affordable = canAfford(cost);
     const btnBuild = document.getElementById(`btn-build-${b.id}`);
@@ -514,7 +654,6 @@ function renderUI(tickInfo = null) {
       costContainer.appendChild(span);
     }
 
-    // Управление рабочими
     if (b.requiresWorkers) {
       const maxW = bState.level * b.workersPerLevel;
       document.getElementById(`w-count-${b.id}`).textContent = `${bState.workers}/${maxW}`;
@@ -522,6 +661,9 @@ function renderUI(tickInfo = null) {
       document.getElementById(`btn-w-add-${b.id}`).disabled = freeWorkers <= 0 || bState.workers >= maxW;
     }
   });
+
+  // Бортовой журнал
+  renderLogs();
 }
 
 // Запуск игры
@@ -530,18 +672,15 @@ window.addEventListener('DOMContentLoaded', () => {
   loadGame();
   renderUI();
 
-  // Основной цикл (1 раз в секунду)
   setInterval(() => {
-    const tickInfo = processTick(1);
+    const tickInfo = processTick(1, false);
     renderUI(tickInfo);
     saveGame();
   }, 1000);
 
-  // Сохранение при сворачивании вкладки на смартфоне
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       saveGame();
     }
   });
 });
-      
