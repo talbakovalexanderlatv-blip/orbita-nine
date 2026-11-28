@@ -4,7 +4,10 @@ const GAME_CONFIG = {
   oxygenPerColonist: 0.4,      // Потребление кислорода 1 колонистом в секунду
   lowEnergyPenalty: 0.3,       // При нехватке энергии производство работает на 30% (-70%)
   oxygenDeathTime: 30,         // Секунд до гибели колониста при 0 кислорода
-  manualMineAmount: 2          // Металла за клик ручной добычи
+  manualMineAmount: 2,         // Металла за клик ручной добычи
+  eventMinInterval: 45,        // Минимум секунд между событиями
+  eventMaxInterval: 70,        // Максимум секунд между событиями
+  maxLogEntries: 4             // Максимум записей в бортовом журнале
 };
 
 const RESOURCES_META = {
@@ -46,7 +49,6 @@ const BUILDINGS_DB = [
     baseCost: {
       metal: 15
     },
-    // Производство и потребление за 1 уровень (для автономных) или за 1 рабочего
     production: {
       energy: 4
     },
@@ -97,7 +99,7 @@ const BUILDINGS_DB = [
     description: 'Герметичный отсек жизнеобеспечения. Увеличивает лимит населения на +2 и привлекает 1 колониста при постройке.',
     requiresWorkers: false,
     workersPerLevel: 0,
-    initialLevel: 2, // Старт: 2 модуля = лимит 4 (при 3 стартовых колонистах)
+    initialLevel: 2,
     popCapacityBonus: 2,
     popGainOnBuild: 1,
     baseCost: {
@@ -131,4 +133,65 @@ const BUILDINGS_DB = [
     }
   }
 ];
-    
+
+const EVENTS = [
+  {
+    id: 'solar_flare',
+    name: 'Солнечная вспышка',
+    description: 'Выработка Энергии +100%, но помехи снижают добычу Металла на 25%.',
+    type: 'good',
+    duration: 20,
+    modifiers: {
+      production: {
+        energy: 2.0,
+        metal: 0.75
+      }
+    }
+  },
+  {
+    id: 'micrometeorites',
+    name: 'Микрометеориты',
+    description: 'Микропробоины обшивки! Расход Кислорода увеличен на +50%.',
+    type: 'bad',
+    duration: 20,
+    modifiers: {
+      oxygenConsumptionMult: 1.5
+    }
+  },
+  {
+    id: 'rich_vein',
+    name: 'Находка жилы',
+    description: 'Буры наткнулись на богатый пласт руды: +60% к добыче Металла.',
+    type: 'good',
+    duration: 20,
+    modifiers: {
+      production: {
+        metal: 1.6
+      }
+    }
+  },
+  {
+    id: 'filter_malfunction',
+    name: 'Сбой фильтров',
+    description: 'Засор рециркуляторов: Оранжерея потребляет в 2 раза больше Энергии.',
+    type: 'bad',
+    duration: 15,
+    modifiers: {
+      buildingConsumption: {
+        greenhouse: {
+          energy: 2.0
+        }
+      }
+    }
+  },
+  {
+    id: 'enthusiasm_surge',
+    name: 'Прилив энтузиазма',
+    description: 'Высокий боевой дух экипажа: +25% к производству всех ресурсов!',
+    type: 'good',
+    duration: 20,
+    modifiers: {
+      allProductionMult: 1.25
+    }
+  }
+];
