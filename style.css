@@ -21,7 +21,7 @@
 }
 
 html, body {
-  background-color: #040608;
+  background-color: #070b14;
   color: var(--text-main);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: 14px;
@@ -69,6 +69,12 @@ html, body {
   text-shadow: 0 0 8px rgba(0, 240, 255, 0.4);
 }
 
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .pop-badge {
   background: #161d29;
   border: 1px solid #2d384b;
@@ -81,6 +87,32 @@ html, body {
 
 .pop-badge span {
   color: var(--neon-cyan);
+}
+
+.btn-sound {
+  background: #161d29;
+  border: 1px solid #2d384b;
+  color: var(--neon-cyan);
+  width: 30px;
+  height: 26px;
+  border-radius: 6px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, opacity 0.15s;
+}
+
+.btn-sound:hover {
+  border-color: var(--neon-cyan);
+  background: #1d2738;
+}
+
+.btn-sound.muted {
+  color: var(--text-muted);
+  border-color: #232a36;
+  opacity: 0.75;
 }
 
 .resources-grid {
