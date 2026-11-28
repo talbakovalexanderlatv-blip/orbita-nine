@@ -1,4 +1,6 @@
-const SAVE_KEY = 'orbita9_save_v2';
+const SAVE_KEY = 'orbita9_save_v3';
+
+let activeTab = 'base'; // 'base' | 'tech'
 
 let gameState = {
   resources: {},
@@ -7,10 +9,11 @@ let gameState = {
     max: 4
   },
   buildings: {},
+  researchedTechs: [],
   oxygenZeroSeconds: 0,
-  activeEvent: null,        // { id, remaining }
-  nextEventCountdown: 50,   // Таймер до следующего случайного события
-  logs: [],                 // [{ time, text, type }]
+  activeEvent: null,
+  nextEventCountdown: 50,
+  logs: [],
   lastSaveTime: Date.now()
 };
 
@@ -63,6 +66,7 @@ function createDefaultState() {
       max: maxPop
     },
     buildings,
+    researchedTechs: [],
     oxygenZeroSeconds: 0,
     activeEvent: null,
     nextEventCountdown: getRandomEventInterval(),
@@ -75,6 +79,23 @@ function createDefaultState() {
     ],
     lastSaveTime: Date.now()
   };
+}
+
+// Проверка изученной технологии
+function hasTech(techId) {
+  return Array.isArray(gameState.researchedTechs) && gameState.researchedTechs.includes(techId);
+}
+
+function getOxygenDeathDuration() {
+  if (hasTech('cryo_capsules')) {
+    return GAME_CONFIG.cryoOxygenDeathTime;
+  }
+  for (const tech of TECHS) {
+    if (hasTech(tech.id) && tech.effects && tech.effects.oxygenDeathTimeOverride) {
+      return tech.effects.oxygenDeathTimeOverride;
+    }
+  }
+  return GAME_CONFIG.oxygenDeathTime;
 }
 
 // Подсчёт занятых и свободных рабочих
@@ -117,7 +138,7 @@ function getActiveEventDef() {
   return EVENTS.find(e => e.id === gameState.activeEvent.id) || null;
 }
 
-// Расчёт чистых скоростей в секунду с учётом энергобаланса и событий
+// Расчёт чистых скоростей в секунду с учётом энергобаланса, событий и технологий
 function calculateRates() {
   const rates = {
     energy: 0,
@@ -127,25 +148,35 @@ function calculateRates() {
   };
 
   const eventDef = getActiveEventDef();
-  const mods = eventDef ? eventDef.modifiers : {};
+  const evMods = eventDef ? eventDef.modifiers : {};
 
-  // Вспомогательные функции множителей события
-  const getProdMult = (resKey) => {
-    let mult = mods.allProductionMult || 1.0;
-    if (mods.production && mods.production[resKey] !== undefined) {
-      mult *= mods.production[resKey];
+  // Множитель производства для конкретного здания и ресурса (события + технологии)
+  const getProdMult = (buildingId, resKey) => {
+    let mult = evMods.allProductionMult || 1.0;
+
+    if (evMods.production && evMods.production[resKey] !== undefined) {
+      mult *= evMods.production[resKey];
     }
+
+    for (const tech of TECHS) {
+      if (!hasTech(tech.id)) continue;
+      const bProd = tech.effects && tech.effects.buildingProduction && tech.effects.buildingProduction[buildingId];
+      if (bProd && bProd[resKey] !== undefined) {
+        mult *= bProd[resKey];
+      }
+    }
+
     return mult;
   };
 
   const getConsMult = (buildingId, resKey) => {
     let mult = 1.0;
     if (
-      mods.buildingConsumption &&
-      mods.buildingConsumption[buildingId] &&
-      mods.buildingConsumption[buildingId][resKey] !== undefined
+      evMods.buildingConsumption &&
+      evMods.buildingConsumption[buildingId] &&
+      evMods.buildingConsumption[buildingId][resKey] !== undefined
     ) {
-      mult *= mods.buildingConsumption[buildingId][resKey];
+      mult *= evMods.buildingConsumption[buildingId][resKey];
     }
     return mult;
   };
@@ -160,7 +191,7 @@ function calculateRates() {
 
     if (activeUnits > 0) {
       if (b.production.energy) {
-        energyProduction += b.production.energy * activeUnits * getProdMult('energy');
+        energyProduction += b.production.energy * activeUnits * getProdMult(b.id, 'energy');
       }
       if (b.consumption.energy) {
         energyConsumption += b.consumption.energy * activeUnits * getConsMult(b.id, 'energy');
@@ -175,7 +206,7 @@ function calculateRates() {
 
   rates.energy = netEnergy;
 
-  // 2. Считаем производство и расход остальных ресурсов с учётом КПД энергосети и событий
+  // 2. Считаем производство и расход остальных ресурсов
   BUILDINGS_DB.forEach(b => {
     const bState = gameState.buildings[b.id];
     const activeUnits = b.requiresWorkers ? bState.workers : bState.level;
@@ -193,7 +224,7 @@ function calculateRates() {
 
     for (const prodKey in b.production) {
       if (prodKey === 'energy') continue;
-      rates[prodKey] += b.production[prodKey] * activeUnits * inputFactor * getProdMult(prodKey);
+      rates[prodKey] += b.production[prodKey] * activeUnits * inputFactor * getProdMult(b.id, prodKey);
     }
 
     for (const consKey in b.consumption) {
@@ -202,8 +233,13 @@ function calculateRates() {
     }
   });
 
-  // 3. Потребление кислорода колонистами (с учётом утечки при микрометеоритах)
-  const oxyMult = mods.oxygenConsumptionMult || 1.0;
+  // 3. Потребление кислорода колонистами (события + технологии)
+  let oxyMult = evMods.oxygenConsumptionMult || 1.0;
+  for (const tech of TECHS) {
+    if (hasTech(tech.id) && tech.effects && tech.effects.oxygenConsumptionMult !== undefined) {
+      oxyMult *= tech.effects.oxygenConsumptionMult;
+    }
+  }
   rates.oxygen -= gameState.population.total * GAME_CONFIG.oxygenPerColonist * oxyMult;
 
   return {
@@ -252,10 +288,15 @@ function processTick(deltaSeconds = 1, isOffline = false) {
     );
   }
 
-  // Логика тревоги по кислороду
+  // Логика тревоги по кислороду с учётом технологии «Крио-капсулы»
+  const deathTimerLimit = getOxygenDeathDuration();
+  if (gameState.oxygenZeroSeconds > deathTimerLimit) {
+    gameState.oxygenZeroSeconds = deathTimerLimit;
+  }
+
   if (gameState.resources.oxygen <= 0 && gameState.population.total > 0) {
     gameState.oxygenZeroSeconds += deltaSeconds;
-    if (gameState.oxygenZeroSeconds >= GAME_CONFIG.oxygenDeathTime) {
+    if (gameState.oxygenZeroSeconds >= deathTimerLimit) {
       killOneColonist(!isOffline);
       gameState.oxygenZeroSeconds = 0;
     }
@@ -285,6 +326,17 @@ function killOneColonist(logDeath = true) {
 }
 
 // Действия игрока
+function switchTab(tabName) {
+  activeTab = tabName;
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    const isSelected = btn.dataset.tab === tabName;
+    btn.classList.toggle('active', isSelected);
+  });
+  document.getElementById('tab-base').classList.toggle('hidden', tabName !== 'base');
+  document.getElementById('tab-tech').classList.toggle('hidden', tabName !== 'tech');
+  renderUI();
+}
+
 function manualMine() {
   gameState.resources.metal += GAME_CONFIG.manualMineAmount;
   renderUI();
@@ -305,7 +357,6 @@ function buyBuilding(buildingId) {
   const bState = gameState.buildings[buildingId];
   bState.level += 1;
 
-  // Бонус жилого модуля
   if (bDef.popCapacityBonus) {
     gameState.population.max += bDef.popCapacityBonus;
   }
@@ -328,6 +379,21 @@ function buyBuilding(buildingId) {
   }
 
   addLog(logMsg, 'good');
+  renderUI();
+  saveGame();
+}
+
+function buyTech(techId) {
+  const techDef = TECHS.find(t => t.id === techId);
+  if (!techDef || hasTech(techId)) return;
+  if (!canAfford(techDef.cost)) return;
+
+  for (const resKey in techDef.cost) {
+    gameState.resources[resKey] -= techDef.cost[resKey];
+  }
+
+  gameState.researchedTechs.push(techId);
+  addLog(`Открыта технология: «${techDef.name}»`, 'good');
   renderUI();
   saveGame();
 }
@@ -355,7 +421,7 @@ function adjustWorkers(buildingId, delta) {
   saveGame();
 }
 
-// Сохранение и загрузка (localStorage + офлайн-прогресс)
+// Сохранение и загрузка (localStorage + офлайн-прогресс + совместимость полей)
 function saveGame() {
   gameState.lastSaveTime = Date.now();
   try {
@@ -366,7 +432,12 @@ function saveGame() {
 }
 
 function loadGame() {
-  const raw = localStorage.getItem(SAVE_KEY);
+  // Проверяем текущую версию или более ранние сохранения
+  const raw =
+    localStorage.getItem(SAVE_KEY) ||
+    localStorage.getItem('orbita9_save_v2') ||
+    localStorage.getItem('orbita9_save_v1');
+
   if (!raw) {
     gameState = createDefaultState();
     return;
@@ -376,13 +447,55 @@ function loadGame() {
     const parsed = JSON.parse(raw);
     const defaultState = createDefaultState();
 
+    const mergedBuildings = {};
+    BUILDINGS_DB.forEach(b => {
+      const savedB = (parsed.buildings && parsed.buildings[b.id]) || {};
+      mergedBuildings[b.id] = {
+        level: typeof savedB.level === 'number' ? savedB.level : b.initialLevel,
+        workers: typeof savedB.workers === 'number' ? savedB.workers : 0
+      };
+    });
+
+    const mergedResources = {};
+    for (const key in RESOURCES_META) {
+      mergedResources[key] =
+        parsed.resources && typeof parsed.resources[key] === 'number'
+          ? parsed.resources[key]
+          : RESOURCES_META[key].initial;
+    }
+
+    let calcMaxPop = 0;
+    BUILDINGS_DB.forEach(b => {
+      if (b.popCapacityBonus) {
+        calcMaxPop += mergedBuildings[b.id].level * b.popCapacityBonus;
+      }
+    });
+
     gameState = {
       ...defaultState,
       ...parsed,
-      resources: { ...defaultState.resources, ...(parsed.resources || {}) },
-      population: { ...defaultState.population, ...(parsed.population || {}) },
-      buildings: { ...defaultState.buildings, ...(parsed.buildings || {}) },
-      logs: Array.isArray(parsed.logs) ? parsed.logs.slice(0, GAME_CONFIG.maxLogEntries) : defaultState.logs
+      resources: mergedResources,
+      population: {
+        total:
+          parsed.population && typeof parsed.population.total === 'number'
+            ? parsed.population.total
+            : defaultState.population.total,
+        max:
+          parsed.population && typeof parsed.population.max === 'number'
+            ? parsed.population.max
+            : calcMaxPop
+      },
+      buildings: mergedBuildings,
+      researchedTechs: Array.isArray(parsed.researchedTechs) ? parsed.researchedTechs : [],
+      oxygenZeroSeconds: typeof parsed.oxygenZeroSeconds === 'number' ? parsed.oxygenZeroSeconds : 0,
+      activeEvent: parsed.activeEvent || null,
+      nextEventCountdown:
+        typeof parsed.nextEventCountdown === 'number'
+          ? parsed.nextEventCountdown
+          : getRandomEventInterval(),
+      logs: Array.isArray(parsed.logs)
+        ? parsed.logs.slice(0, GAME_CONFIG.maxLogEntries)
+        : defaultState.logs
     };
 
     while (getAssignedWorkersCount() > gameState.population.total) {
@@ -486,6 +599,14 @@ function initUI() {
     resGrid.appendChild(div);
   }
 
+  // Навигация по вкладкам
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      switchTab(btn.dataset.tab);
+    });
+  });
+
+  // Карточки зданий
   const buildingsList = document.getElementById('buildings-list');
   buildingsList.innerHTML = '';
 
@@ -541,6 +662,42 @@ function initUI() {
     buildingsList.appendChild(card);
   });
 
+  // Карточки технологий
+  const techList = document.getElementById('tech-list');
+  techList.innerHTML = '';
+
+  TECHS.forEach(t => {
+    const card = document.createElement('div');
+    card.className = 'tech-card';
+    card.id = `tech-card-${t.id}`;
+
+    let costHtml = '';
+    for (const cKey in t.cost) {
+      const m = RESOURCES_META[cKey];
+      costHtml += `<span class="tech-cost-item" id="tech-cost-${t.id}-${cKey}">${m.icon}${t.cost[cKey]}</span>`;
+    }
+
+    card.innerHTML = `
+      <div class="tech-header">
+        <div class="tech-title-group">
+          <div class="tech-icon">${t.icon}</div>
+          <div>
+            <div class="tech-name">${t.name}</div>
+            <div class="tech-effect">${t.effectText}</div>
+          </div>
+        </div>
+        <span class="tech-status" id="tech-status-${t.id}">Доступно</span>
+      </div>
+      <p class="tech-desc">${t.description}</p>
+      <button class="btn-tech" id="btn-tech-${t.id}" onclick="buyTech('${t.id}')">
+        <span class="btn-tech-label">Изучить</span>
+        <div class="btn-tech-cost">${costHtml}</div>
+      </button>
+    `;
+
+    techList.appendChild(card);
+  });
+
   document.getElementById('btn-manual-mine').addEventListener('click', manualMine);
   document.getElementById('btn-close-modal').addEventListener('click', () => {
     document.getElementById('offline-modal').classList.add('hidden');
@@ -571,6 +728,56 @@ function renderEventBanner() {
   document.getElementById('event-title').textContent = `${icon} ${eventDef.name}`;
   document.getElementById('event-timer').textContent = `${Math.ceil(gameState.activeEvent.remaining)}с`;
   document.getElementById('event-desc').textContent = eventDef.description;
+}
+
+function renderTechTab() {
+  let researchedCount = 0;
+
+  TECHS.forEach(t => {
+    const done = hasTech(t.id);
+    if (done) researchedCount += 1;
+
+    const card = document.getElementById(`tech-card-${t.id}`);
+    const statusEl = document.getElementById(`tech-status-${t.id}`);
+    const btnEl = document.getElementById(`btn-tech-${t.id}`);
+
+    card.classList.toggle('researched', done);
+
+    if (done) {
+      statusEl.textContent = 'Изучено';
+      statusEl.className = 'tech-status status-done';
+      btnEl.disabled = true;
+      btnEl.innerHTML = `<span class="btn-tech-label">✓ ИЗУЧЕНО</span>`;
+    } else {
+      statusEl.textContent = 'Не изучено';
+      statusEl.className = 'tech-status status-avail';
+
+      if (!btnEl.querySelector('.btn-tech-cost')) {
+        let costHtml = '';
+        for (const cKey in t.cost) {
+          const m = RESOURCES_META[cKey];
+          costHtml += `<span class="tech-cost-item" id="tech-cost-${t.id}-${cKey}">${m.icon}${t.cost[cKey]}</span>`;
+        }
+        btnEl.innerHTML = `<span class="btn-tech-label">Изучить</span><div class="btn-tech-cost">${costHtml}</div>`;
+      }
+
+      const affordable = canAfford(t.cost);
+      btnEl.disabled = !affordable;
+
+      for (const cKey in t.cost) {
+        const itemEl = document.getElementById(`tech-cost-${t.id}-${cKey}`);
+        if (itemEl) {
+          const ok = (gameState.resources[cKey] || 0) >= t.cost[cKey];
+          itemEl.classList.toggle('cost-missing', !ok);
+        }
+      }
+    }
+  });
+
+  const counterEl = document.getElementById('tech-progress-badge');
+  if (counterEl) {
+    counterEl.textContent = `${researchedCount} / ${TECHS.length}`;
+  }
 }
 
 function renderLogs() {
@@ -626,7 +833,8 @@ function renderUI(tickInfo = null) {
   oxygenAlarm.classList.toggle('hidden', !isOxygenCritical);
 
   if (isOxygenCritical) {
-    const remaining = Math.max(0, GAME_CONFIG.oxygenDeathTime - gameState.oxygenZeroSeconds);
+    const deathLimit = getOxygenDeathDuration();
+    const remaining = Math.max(0, Math.ceil(deathLimit - gameState.oxygenZeroSeconds));
     document.getElementById('oxygen-timer').textContent = remaining;
   }
 
@@ -661,6 +869,9 @@ function renderUI(tickInfo = null) {
       document.getElementById(`btn-w-add-${b.id}`).disabled = freeWorkers <= 0 || bState.workers >= maxW;
     }
   });
+
+  // Обновление вкладки технологий
+  renderTechTab();
 
   // Бортовой журнал
   renderLogs();
