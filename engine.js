@@ -1,6 +1,10 @@
 const SAVE_KEY = 'orbita9_save_v3';
+const SOUND_PREF_KEY = 'orbita9_sound_enabled';
 
 let activeTab = 'base'; // 'base' | 'tech'
+let soundEnabled = true;
+let audioCtx = null;
+let lastOxygenAlarmPulse = 0;
 
 let gameState = {
   resources: {},
@@ -17,6 +21,176 @@ let gameState = {
   lastSaveTime: Date.now()
 };
 
+// --- ЗВУКОВОЙ ДВИЖОК (Web Audio API) ---
+function loadSoundPreference() {
+  const saved = localStorage.getItem(SOUND_PREF_KEY);
+  if (saved !== null) {
+    soundEnabled = saved === 'true';
+  }
+}
+
+function saveSoundPreference() {
+  try {
+    localStorage.setItem(SOUND_PREF_KEY, String(soundEnabled));
+  } catch (e) {
+    console.warn('Не удалось сохранить настройку звука:', e);
+  }
+}
+
+function ensureAudioContext() {
+  if (!soundEnabled) return null;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) return null;
+
+  if (!audioCtx) {
+    audioCtx = new AudioContextClass();
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+function unlockAudioOnGesture() {
+  ensureAudioContext();
+}
+
+function toggleSound() {
+  soundEnabled = !soundEnabled;
+  saveSoundPreference();
+  if (soundEnabled) {
+    ensureAudioContext();
+    playClickSound();
+  }
+  renderSoundButton();
+}
+
+function renderSoundButton() {
+  const btn = document.getElementById('btn-sound-toggle');
+  if (!btn) return;
+  btn.textContent = soundEnabled ? '🔊' : '🔇';
+  btn.classList.toggle('muted', !soundEnabled);
+  btn.title = soundEnabled ? 'Звук включён' : 'Звук выключен';
+}
+
+// Короткий механический клик (ручной сбор, рабочие, переключение)
+function playClickSound() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(520, now);
+  osc.frequency.exponentialRampToValueAtTime(160, now + 0.045);
+
+  gain.gain.setValueAtTime(0.14, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+
+  osc.start(now);
+  osc.stop(now + 0.05);
+}
+
+// Восходящий неоновый аккорд (постройка здания или изучение технологии)
+function playNeonChordSound(isTech = false) {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const freqs = isTech ? [440, 554.37, 659.25, 880] : [330, 440, 659.25];
+
+  freqs.forEach((freq, idx) => {
+    const startAt = now + idx * 0.055;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = isTech ? 'sine' : 'sawtooth';
+    osc.frequency.setValueAtTime(freq, startAt);
+
+    // Мягкий фильтр для неонового синтеза
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isTech ? 2600 : 1900, startAt);
+
+    gain.gain.setValueAtTime(0.001, startAt);
+    gain.gain.linearRampToValueAtTime(isTech ? 0.08 : 0.065, startAt + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.28);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(startAt);
+    osc.stop(startAt + 0.3);
+  });
+}
+
+// Мягкий сигнал при хорошем событии
+function playGoodEventSound() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const notes = [523.25, 659.25, 783.99];
+
+  notes.forEach((freq, i) => {
+    const t = now + i * 0.08;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.075, t + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(t);
+    osc.stop(t + 0.36);
+  });
+}
+
+// Тревожный низкий импульс при плохом событии или падении кислорода до нуля
+function playBadAlertSound() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  for (let i = 0; i < 2; i++) {
+    const t = now + i * 0.22;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(145, t);
+    osc.frequency.linearRampToValueAtTime(82, t + 0.17);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(420, t);
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.11, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(t);
+    osc.stop(t + 0.19);
+  }
+}
+
+// --- ИГРОВАЯ ЛОГИКА ---
 function getRandomEventInterval() {
   const min = GAME_CONFIG.eventMinInterval;
   const max = GAME_CONFIG.eventMaxInterval;
@@ -39,7 +213,6 @@ function addLog(text, type = 'info') {
   }
 }
 
-// Инициализация нового состояния
 function createDefaultState() {
   const resources = {};
   for (const key in RESOURCES_META) {
@@ -81,7 +254,6 @@ function createDefaultState() {
   };
 }
 
-// Проверка изученной технологии
 function hasTech(techId) {
   return Array.isArray(gameState.researchedTechs) && gameState.researchedTechs.includes(techId);
 }
@@ -98,7 +270,6 @@ function getOxygenDeathDuration() {
   return GAME_CONFIG.oxygenDeathTime;
 }
 
-// Подсчёт занятых и свободных рабочих
 function getAssignedWorkersCount() {
   let assigned = 0;
   for (const id in gameState.buildings) {
@@ -111,7 +282,6 @@ function getFreeWorkersCount() {
   return Math.max(0, gameState.population.total - getAssignedWorkersCount());
 }
 
-// Расчёт стоимости следующего уровня здания
 function getBuildingCost(buildingDef) {
   const level = gameState.buildings[buildingDef.id].level;
   const multiplier = Math.pow(GAME_CONFIG.priceMultiplier, level);
@@ -132,13 +302,11 @@ function canAfford(cost) {
   return true;
 }
 
-// Получение определения активного события
 function getActiveEventDef() {
   if (!gameState.activeEvent) return null;
   return EVENTS.find(e => e.id === gameState.activeEvent.id) || null;
 }
 
-// Расчёт чистых скоростей в секунду с учётом энергобаланса, событий и технологий
 function calculateRates() {
   const rates = {
     energy: 0,
@@ -150,7 +318,6 @@ function calculateRates() {
   const eventDef = getActiveEventDef();
   const evMods = eventDef ? eventDef.modifiers : {};
 
-  // Множитель производства для конкретного здания и ресурса (события + технологии)
   const getProdMult = (buildingId, resKey) => {
     let mult = evMods.allProductionMult || 1.0;
 
@@ -184,7 +351,6 @@ function calculateRates() {
   let energyProduction = 0;
   let energyConsumption = 0;
 
-  // 1. Сначала считаем базовую генерацию и потребление энергии
   BUILDINGS_DB.forEach(b => {
     const bState = gameState.buildings[b.id];
     const activeUnits = b.requiresWorkers ? bState.workers : bState.level;
@@ -199,14 +365,12 @@ function calculateRates() {
     }
   });
 
-  // Проверяем, уходит ли энергия в дефицит (запас + приход < расхода)
   const netEnergy = energyProduction - energyConsumption;
   const isLowEnergy = (gameState.resources.energy + netEnergy) < 0 && netEnergy < 0;
   const efficiency = isLowEnergy ? GAME_CONFIG.lowEnergyPenalty : 1.0;
 
   rates.energy = netEnergy;
 
-  // 2. Считаем производство и расход остальных ресурсов
   BUILDINGS_DB.forEach(b => {
     const bState = gameState.buildings[b.id];
     const activeUnits = b.requiresWorkers ? bState.workers : bState.level;
@@ -233,7 +397,6 @@ function calculateRates() {
     }
   });
 
-  // 3. Потребление кислорода колонистами (события + технологии)
   let oxyMult = evMods.oxygenConsumptionMult || 1.0;
   for (const tech of TECHS) {
     if (hasTech(tech.id) && tech.effects && tech.effects.oxygenConsumptionMult !== undefined) {
@@ -248,7 +411,6 @@ function calculateRates() {
   };
 }
 
-// Управление событиями в тике
 function updateEvents(deltaSeconds, logEvents = true) {
   if (gameState.activeEvent) {
     gameState.activeEvent.remaining -= deltaSeconds;
@@ -270,13 +432,18 @@ function updateEvents(deltaSeconds, logEvents = true) {
       };
       if (logEvents) {
         addLog(`Событие: «${randomEvent.name}» (${randomEvent.duration}с).`, randomEvent.type);
+        if (randomEvent.type === 'good') {
+          playGoodEventSound();
+        } else {
+          playBadAlertSound();
+        }
       }
     }
   }
 }
 
-// Один игровой тик (1 секунда)
 function processTick(deltaSeconds = 1, isOffline = false) {
+  const hadOxygen = gameState.resources.oxygen > 0;
   updateEvents(deltaSeconds, !isOffline);
 
   const { rates, isLowEnergy } = calculateRates();
@@ -288,14 +455,19 @@ function processTick(deltaSeconds = 1, isOffline = false) {
     );
   }
 
-  // Логика тревоги по кислороду с учётом технологии «Крио-капсулы»
   const deathTimerLimit = getOxygenDeathDuration();
   if (gameState.oxygenZeroSeconds > deathTimerLimit) {
     gameState.oxygenZeroSeconds = deathTimerLimit;
   }
 
-  if (gameState.resources.oxygen <= 0 && gameState.population.total > 0) {
+  const isOxygenZeroNow = gameState.resources.oxygen <= 0 && gameState.population.total > 0;
+  if (isOxygenZeroNow) {
     gameState.oxygenZeroSeconds += deltaSeconds;
+    const nowMs = Date.now();
+    if (!isOffline && (hadOxygen || nowMs - lastOxygenAlarmPulse >= 6000)) {
+      playBadAlertSound();
+      lastOxygenAlarmPulse = nowMs;
+    }
     if (gameState.oxygenZeroSeconds >= deathTimerLimit) {
       killOneColonist(!isOffline);
       gameState.oxygenZeroSeconds = 0;
@@ -325,9 +497,9 @@ function killOneColonist(logDeath = true) {
   }
 }
 
-// Действия игрока
 function switchTab(tabName) {
   activeTab = tabName;
+  playClickSound();
   document.querySelectorAll('.tab-btn').forEach(btn => {
     const isSelected = btn.dataset.tab === tabName;
     btn.classList.toggle('active', isSelected);
@@ -339,6 +511,7 @@ function switchTab(tabName) {
 
 function manualMine() {
   gameState.resources.metal += GAME_CONFIG.manualMineAmount;
+  playClickSound();
   renderUI();
   saveGame();
 }
@@ -369,7 +542,6 @@ function buyBuilding(buildingId) {
 
   let logMsg = `Построено: ${bDef.name} (Ур. ${bState.level})`;
 
-  // Автоназначение 1 рабочего, если зданию нужны рабочие и есть свободные люди
   if (bDef.requiresWorkers) {
     const maxWorkersForBuilding = bState.level * bDef.workersPerLevel;
     if (getFreeWorkersCount() > 0 && bState.workers < maxWorkersForBuilding) {
@@ -379,6 +551,7 @@ function buyBuilding(buildingId) {
   }
 
   addLog(logMsg, 'good');
+  playNeonChordSound(false);
   renderUI();
   saveGame();
 }
@@ -394,6 +567,7 @@ function buyTech(techId) {
 
   gameState.researchedTechs.push(techId);
   addLog(`Открыта технология: «${techDef.name}»`, 'good');
+  playNeonChordSound(true);
   renderUI();
   saveGame();
 }
@@ -404,24 +578,29 @@ function adjustWorkers(buildingId, delta) {
   if (!bDef || !bDef.requiresWorkers) return;
 
   const maxWorkersForBuilding = bState.level * bDef.workersPerLevel;
+  let changed = false;
 
   if (delta > 0) {
     if (getFreeWorkersCount() > 0 && bState.workers < maxWorkersForBuilding) {
       bState.workers += 1;
       addLog(`Назначен рабочий: ${bDef.name} (${bState.workers}/${maxWorkersForBuilding})`, 'info');
+      changed = true;
     }
   } else if (delta < 0) {
     if (bState.workers > 0) {
       bState.workers -= 1;
       addLog(`Снят рабочий: ${bDef.name} (${bState.workers}/${maxWorkersForBuilding})`, 'info');
+      changed = true;
     }
   }
 
-  renderUI();
-  saveGame();
+  if (changed) {
+    playClickSound();
+    renderUI();
+    saveGame();
+  }
 }
 
-// Сохранение и загрузка (localStorage + офлайн-прогресс + совместимость полей)
 function saveGame() {
   gameState.lastSaveTime = Date.now();
   try {
@@ -432,7 +611,6 @@ function saveGame() {
 }
 
 function loadGame() {
-  // Проверяем текущую версию или более ранние сохранения
   const raw =
     localStorage.getItem(SAVE_KEY) ||
     localStorage.getItem('orbita9_save_v2') ||
@@ -577,7 +755,6 @@ function showOfflineModal(seconds, beforeRes, afterRes, popLost) {
   modal.classList.remove('hidden');
 }
 
-// Отрисовка интерфейса
 function initUI() {
   const resGrid = document.getElementById('resources-grid');
   resGrid.innerHTML = '';
@@ -599,14 +776,12 @@ function initUI() {
     resGrid.appendChild(div);
   }
 
-  // Навигация по вкладкам
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       switchTab(btn.dataset.tab);
     });
   });
 
-  // Карточки зданий
   const buildingsList = document.getElementById('buildings-list');
   buildingsList.innerHTML = '';
 
@@ -662,7 +837,6 @@ function initUI() {
     buildingsList.appendChild(card);
   });
 
-  // Карточки технологий
   const techList = document.getElementById('tech-list');
   techList.innerHTML = '';
 
@@ -698,11 +872,14 @@ function initUI() {
     techList.appendChild(card);
   });
 
+  document.getElementById('btn-sound-toggle').addEventListener('click', toggleSound);
   document.getElementById('btn-manual-mine').addEventListener('click', manualMine);
   document.getElementById('btn-close-modal').addEventListener('click', () => {
+    playClickSound();
     document.getElementById('offline-modal').classList.add('hidden');
   });
   document.getElementById('btn-reset-save').addEventListener('click', () => {
+    playClickSound();
     if (confirm('Вы уверены? Весь прогресс колонии «Орбита-9» будет удалён.')) {
       localStorage.removeItem(SAVE_KEY);
       gameState = createDefaultState();
@@ -710,6 +887,8 @@ function initUI() {
       renderUI();
     }
   });
+
+  renderSoundButton();
 }
 
 function renderEventBanner() {
@@ -797,12 +976,10 @@ function renderUI(tickInfo = null) {
   const { rates, isLowEnergy } = tickInfo || calculateRates();
   const freeWorkers = getFreeWorkersCount();
 
-  // Население
   document.getElementById('pop-free').textContent = freeWorkers;
   document.getElementById('pop-total').textContent = gameState.population.total;
   document.getElementById('pop-max').textContent = gameState.population.max;
 
-  // Ресурсы и их скорость
   for (const key in RESOURCES_META) {
     const val = gameState.resources[key] || 0;
     const rate = rates[key] || 0;
@@ -824,7 +1001,6 @@ function renderUI(tickInfo = null) {
     }
   }
 
-  // Баннеры тревог
   const energyWarn = document.getElementById('energy-warning');
   energyWarn.classList.toggle('hidden', !isLowEnergy);
 
@@ -838,10 +1014,8 @@ function renderUI(tickInfo = null) {
     document.getElementById('oxygen-timer').textContent = remaining;
   }
 
-  // Активное космическое событие
   renderEventBanner();
 
-  // Обновление карточек зданий
   BUILDINGS_DB.forEach(b => {
     const bState = gameState.buildings[b.id];
     document.getElementById(`b-lvl-${b.id}`).textContent = `Ур. ${bState.level}`;
@@ -870,18 +1044,19 @@ function renderUI(tickInfo = null) {
     }
   });
 
-  // Обновление вкладки технологий
   renderTechTab();
-
-  // Бортовой журнал
   renderLogs();
 }
 
-// Запуск игры
 window.addEventListener('DOMContentLoaded', () => {
+  loadSoundPreference();
   initUI();
   loadGame();
   renderUI();
+
+  // Разблокировка AudioContext при первом касании/клике на мобильном устройстве
+  document.addEventListener('pointerdown', unlockAudioOnGesture, { once: true, passive: true });
+  document.addEventListener('touchstart', unlockAudioOnGesture, { once: true, passive: true });
 
   setInterval(() => {
     const tickInfo = processTick(1, false);
