@@ -32,43 +32,64 @@
       </div>
     </header>
 
+    <!-- Навигация по вкладкам -->
+    <nav class="tabs-bar" aria-label="Разделы колонии">
+      <button type="button" class="tab-btn active" data-tab="base">🏗️ База</button>
+      <button type="button" class="tab-btn" data-tab="tech">🔬 Технологии</button>
+    </nav>
+
     <!-- Основной игровой контент -->
     <main class="main-content">
-      <!-- Ручной сбор -->
-      <section class="action-panel">
-        <button id="btn-manual-mine" class="btn-manual">
-          <span class="btn-icon">⛏️</span>
-          <span class="btn-text">Добыть металл вручную <strong class="highlight">+2</strong></span>
-        </button>
-      </section>
+      <!-- Вкладка «База» -->
+      <div id="tab-base" class="tab-pane">
+        <!-- Ручной сбор -->
+        <section class="action-panel">
+          <button id="btn-manual-mine" class="btn-manual">
+            <span class="btn-icon">⛏️</span>
+            <span class="btn-text">Добыть металл вручную <strong class="highlight">+2</strong></span>
+          </button>
+        </section>
 
-      <!-- Индикатор активного космического события -->
-      <section id="active-event-banner" class="event-banner hidden">
-        <div class="event-header">
-          <span id="event-title" class="event-title">✨ Событие</span>
-          <span id="event-timer" class="event-timer">20с</span>
-        </div>
-        <p id="event-desc" class="event-desc">Описание эффекта события</p>
-      </section>
+        <!-- Индикатор активного космического события -->
+        <section id="active-event-banner" class="event-banner hidden">
+          <div class="event-header">
+            <span id="event-title" class="event-title">✨ Событие</span>
+            <span id="event-timer" class="event-timer">20с</span>
+          </div>
+          <p id="event-desc" class="event-desc">Описание эффекта события</p>
+        </section>
 
-      <!-- Список зданий -->
-      <section class="buildings-section">
-        <h2 class="section-title">ИНФРАСТРУКТУРА СЕКТОРА</h2>
-        <div id="buildings-list" class="buildings-list">
-          <!-- Карточки зданий рендерятся через engine.js -->
+        <!-- Список зданий -->
+        <section class="buildings-section">
+          <h2 class="section-title">ИНФРАСТРУКТУРА СЕКТОРА</h2>
+          <div id="buildings-list" class="buildings-list">
+            <!-- Карточки зданий рендерятся через engine.js -->
+          </div>
+        </section>
+
+        <!-- Бортовой журнал -->
+        <section class="log-panel" aria-label="Бортовой журнал">
+          <div class="log-header">📟 БОРТОВОЙ ЖУРНАЛ</div>
+          <ul id="log-list" class="log-list">
+            <!-- 4 последние записи рендерятся через engine.js -->
+          </ul>
+        </section>
+      </div>
+
+      <!-- Вкладка «Технологии» -->
+      <div id="tab-tech" class="tab-pane hidden">
+        <div class="tech-section-header">
+          <h2 class="section-title" style="margin-bottom: 0;">ДЕРЕВО ТЕХНОЛОГИЙ</h2>
+          <span id="tech-progress-badge" class="tech-progress-badge">0 / 5</span>
         </div>
-      </section>
+        <div id="tech-list" class="tech-list">
+          <!-- Карточки технологий рендерятся через engine.js -->
+        </div>
+      </div>
     </main>
 
-    <!-- Бортовой журнал и подвал -->
+    <!-- Подвал -->
     <footer class="app-footer">
-      <section class="log-panel" aria-label="Бортовой журнал">
-        <div class="log-header">📟 БОРТОВОЙ ЖУРНАЛ</div>
-        <ul id="log-list" class="log-list">
-          <!-- 4 последние записи рендерятся через engine.js -->
-        </ul>
-      </section>
-
       <button id="btn-reset-save" class="btn-reset">Сбросить прогресс</button>
       <p class="credits">Created by AlexanderTAL</p>
     </footer>
