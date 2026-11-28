@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Орбита-9 — Космическая колония</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Закреплённая верхняя панель ресурсов -->
+    <header class="top-bar">
+      <div class="header-title-row">
+        <h1>ОРБИТА-9</h1>
+        <div class="pop-badge" id="pop-display" title="Свободные рабочие / Всего колонистов (Лимит)">
+          👥 <span id="pop-free">0</span> / <span id="pop-total">3</span> (<span id="pop-max">4</span>)
+        </div>
+      </div>
+
+      <div class="resources-grid" id="resources-grid">
+        <!-- Генерируется динамически из engine.js -->
+      </div>
+
+      <!-- Панель тревоги / статуса энергосети -->
+      <div id="status-banners" class="status-banners">
+        <div id="energy-warning" class="banner warning hidden">
+          ⚡ ДЕФИЦИТ ЭНЕРГИИ: Производство замедлено на 70%
+        </div>
+        <div id="oxygen-alarm" class="banner danger hidden">
+          🚨 КРИТИЧЕСКИЙ УРОВЕНЬ КИСЛОРОДА! Смерть колониста через: <span id="oxygen-timer">30</span>с
+        </div>
+      </div>
+    </header>
+
+    <!-- Основной игровой контент -->
+    <main class="main-content">
+      <!-- Ручной сбор и быстрые действия -->
+      <section class="action-panel">
+        <button id="btn-manual-mine" class="btn-manual">
+          <span class="btn-icon">⛏️</span>
+          <span class="btn-text">Добыть металл вручную <strong class="highlight">+2</strong></span>
+        </button>
+      </section>
+
+      <!-- Список зданий -->
+      <section class="buildings-section">
+        <h2 class="section-title">ИНФРАСТРУКТУРА СЕКТОРА</h2>
+        <div id="buildings-list" class="buildings-list">
+          <!-- Карточки зданий рендерятся через engine.js -->
+        </div>
+      </section>
+    </main>
+
+    <!-- Подвал -->
+    <footer class="app-footer">
+      <button id="btn-reset-save" class="btn-reset">Сбросить прогресс</button>
+      <p class="credits">Created by AlexanderTAL</p>
+    </footer>
+  </div>
+
+  <!-- Модальное окно офлайн-прогресса -->
+  <div id="offline-modal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🛰️ Пока вас не было...</h3>
+        <span id="offline-time-badge" class="time-badge">0м 0с</span>
+      </div>
+      <p class="modal-desc">Автоматические системы станции «Орбита-9» продолжали работу в автономном режиме:</p>
+      <div id="offline-gains-list" class="offline-gains">
+        <!-- Список начисленных ресурсов -->
+      </div>
+      <button id="btn-close-modal" class="btn-primary modal-btn">Принять отчёт</button>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="engine.js"></script>
+</body>
+        </html>
+          
